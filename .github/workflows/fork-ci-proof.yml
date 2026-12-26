@@ -5,8 +5,8 @@ name: Fork CI proof (GitHub-hosted)
 # that judge the guard fix, using upstream's own commands and upstream's own
 # diff-relative semantics:
 #
-#   * the canonical test runner on the affected test files AND the pm + hermes_cli
-#     test packages the guard protects;
+#   * the canonical test runner on the affected test files, and on the pm + hermes_cli
+#     test packages the guard protects, sharded the way upstream shards the suite;
 #   * upstream's static-guard lane, ruff lane, code-health ratchet and ty
 #     new-error gate, all judged against the same base upstream judges them
 #     against (the merge-base with upstream main), not the whole tree.
@@ -35,10 +35,10 @@ env:
   UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
 
 jobs:
-  python-tests:
+  affected-tests:
     name: Python tests (affected area)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
 
       - name: Checkout code
@@ -61,8 +61,46 @@ jobs:
       - name: Run the affected test files with the canonical runner
         run: bash scripts/run_tests.sh tests/hermes_cli/test_real_home_tripwire.py tests/pm/test_leases_outside_generations.py tests/pm/test_runtime.py tests/pm/test_startup_activation.py
 
+  package-tests:
+    name: Python tests (pm + hermes_cli, slice ${{ matrix.slice }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4, 5, 6]
+    steps:
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+
+      - name: Restore per-file duration cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66c329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test_durations.json
+          key: test-durations-never-exact
+          restore-keys: |
+            test-durations-
+
       - name: Run the pm and hermes_cli test packages with the canonical runner
-        run: bash scripts/run_tests.sh tests/pm/ tests/hermes_cli/
+        # The pm + hermes_cli packages are ~21k tests. Upstream splits the whole
+        # suite across six 16-vCPU slices with --slice; a GitHub-hosted 4-vCPU
+        # runner cannot finish them in one job, so shard them the same way.
+        run: bash scripts/run_tests.sh tests/pm/ tests/hermes_cli/ --slice ${{ matrix.slice }}/6
 
   lint:
     name: Lint (diff against upstream main)
