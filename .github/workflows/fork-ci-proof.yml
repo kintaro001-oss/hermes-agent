@@ -1,0 +1,137 @@
+name: Fork CI proof (GitHub-hosted)
+
+# The fork has no Blacksmith runners, so every upstream CI workflow queues forever on
+# the fork. This is ONE GitHub-hosted lane that reproduces the parts of upstream CI
+# that judge the guard fix, using upstream's own commands and upstream's own
+# diff-relative semantics:
+#
+#   * the canonical test runner on the affected test files AND the pm + hermes_cli
+#     test packages the guard protects;
+#   * upstream's static-guard lane, ruff lane, code-health ratchet and ty
+#     new-error gate, all judged against the same base upstream judges them
+#     against (the merge-base with upstream main), not the whole tree.
+#
+# The base is computed from upstream main, so the judged diff is exactly the
+# upstream PR diff plus this workflow file. The upstream PR head is not modified
+# by this workflow.
+
+on:
+  pull_request:
+    paths:
+      - 'tests/home_io_guard.py'
+      - 'tests/hermes_cli/test_real_home_tripwire.py'
+      - 'pm/**'
+      - '.github/workflows/fork-ci-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
+
+jobs:
+  python-tests:
+    name: Python tests (affected area)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+
+      - name: Run the affected test files with the canonical runner
+        run: bash scripts/run_tests.sh tests/hermes_cli/test_real_home_tripwire.py tests/pm/test_leases_outside_generations.py tests/pm/test_runtime.py tests/pm/test_startup_activation.py
+
+      - name: Run the pm and hermes_cli test packages with the canonical runner
+        run: bash scripts/run_tests.sh tests/pm/ tests/hermes_cli/
+
+  lint:
+    name: Lint (diff against upstream main)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # scripts/check and the ty diff gate need history to find a merge-base.
+          fetch-depth: 0
+
+      - name: Install ripgrep
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+
+      - name: Resolve the base revision upstream judges against
+        id: base
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_REPO"
+          git fetch --no-tags upstream main
+          BASE_SHA="$(git merge-base upstream/main HEAD)"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "base sha: $BASE_SHA"
+
+      - name: Install the pinned ruff and ty
+        id: tools
+        uses: ./.github/actions/retry
+        with:
+          command: python -m scripts.ci.python_packages "$(python -m scripts.code_health --print-pins)" "$(python scripts/ci/lint_baseline.py ty-pin)"
+
+      - name: Run the static guards against the diff
+        run: >-
+          just check --changed --base "${{ steps.base.outputs.sha }}"
+          --only footguns,detached-spawns,install-root,backend-imports,config-writers,config-readers,dotenv-readers,profile-create-entry,tool-discovery,packaged-imports,os-marker-fakes,desktop-design-tokens,shims
+
+      - name: Run ruff against the diff
+        run: just check --only ruff --changed --base "${{ steps.base.outputs.sha }}"
+
+      - name: Ratchet code health against the base
+        run: just check --only health --base "${{ steps.base.outputs.sha }}"
+
+      - name: Run the ruff + ty diff gate
+        env:
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          R="$RUNNER_TEMP/lint-reports"
+          set +e
+          python scripts/ci/lint_baseline.py diff \
+            --base-sha "${{ steps.base.outputs.sha }}" \
+            --base-ref "${{ steps.base.outputs.sha }}" \
+            --head-ref "$HEAD_REF" \
+            --baseline-dir "$RUNNER_TEMP/lint-baseline" \
+            --out-dir "$R" \
+            --ty-gate
+          rc=$?
+          set -e
+          if [ -f "$R/summary.md" ]; then
+            cat "$R/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
