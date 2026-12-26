@@ -97,7 +97,7 @@ jobs:
             test-durations-
 
       - name: Run the two files that failed on the fixed tree
-        run: bash scripts/run_tests.sh tests/hermes_cli/test_windows_package_update_gateways.py
+        run: bash scripts/run_tests.sh tests/hermes_cli/test_plugin_identity_property.py
 
   lint:
     name: Lint (diff against upstream main)
