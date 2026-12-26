@@ -1,0 +1,62 @@
+name: Fork CI proof (GitHub-hosted)
+
+on:
+  pull_request:
+    paths:
+      - 'tui_gateway/**'
+      - 'tests/tui_gateway/**'
+      - '.github/workflows/fork-ci-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python tests (affected area)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+
+      - name: Run the affected test file with the canonical runner
+        run: bash scripts/run_tests.sh tests/tui_gateway/test_stderr_peer_gone.py
+
+  lint:
+    name: Lint (affected area)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+
+      - name: Run the repo lint checks
+        run: python scripts/check
