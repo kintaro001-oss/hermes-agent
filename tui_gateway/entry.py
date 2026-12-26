@@ -21,7 +21,7 @@ from tui_gateway._stdin_recovery import handle_spurious_eof
 from tui_gateway import server
 from tui_gateway.event_replay import replay_epoch
 from tui_gateway.server import _CRASH_LOG, _err, dispatch, resolve_skin, write_json
-from tui_gateway.transport import TeeTransport
+from tui_gateway.transport import TeeTransport, write_stderr
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ def _log_signal(signum: int, frame) -> None:
             f.write("".join(traceback.format_stack(sys._current_frames().get(tid))))
 
     _append_crash_log(f"{name} received · {time.strftime('%Y-%m-%d %H:%M:%S')}", _dump)
-    print(f"[gateway-signal] {name}", file=sys.stderr, flush=True)
+    write_stderr(f"[gateway-signal] {name}")
     # ``os._exit`` skips atexit but breaks the mid-flush deadlock; the crash log is the trail.
     timer = threading.Timer(_shutdown_grace_seconds(), _hard_exit)
     timer.daemon = True
@@ -202,7 +202,7 @@ _install_signal("SIGINT", signal.SIG_IGN)
 def _log_exit(reason: str) -> None:
     """Record why the gateway exits (every path is a silent sys.exit(0) otherwise)."""
     _append_crash_log(f"gateway exit · {time.strftime('%Y-%m-%d %H:%M:%S')} · reason={reason}")
-    print(f"[gateway-exit] {reason}", file=sys.stderr, flush=True)
+    write_stderr(f"[gateway-exit] {reason}")
 
 
 def wait_for_mcp_discovery(timeout: float | None = None) -> None:
@@ -304,8 +304,8 @@ def _claim_launch_home():
     """Reserve the launch home exactly as the gateway does, or None when it is already owned.
 
     No product surface launches this standalone stdio server any more: Ink and Desktop attach to
-    the profile's gateway over WS (``ui-tui/scripts/gateway_bootstrap.py``). Dev harnesses still
-    run it against a sandbox home (``apps/desktop/e2e/real-session-builder.ts``), and it opens that
+    the profile's gateway over WS (``ui-tui/scripts/gateway_bootstrap.py``). Test harnesses still
+    run it against a sandbox home (``tests/e2e/core/chaos/_tui_rpc.py``), and it opens that
     home's ``state.db`` as a writer, so it must be the home's only owner: the gateway's
     ``gateway.lock`` reservation refuses it beside a live gateway (or a second entry), and holding
     that lock keeps a gateway from starting on the home while this process writes."""
