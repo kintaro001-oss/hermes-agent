@@ -43,6 +43,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # scripts/check needs a merge-base with the base branch to judge the diff.
+          fetch-depth: 0
 
       - name: Install ripgrep
         run: |
@@ -59,4 +62,4 @@ jobs:
           prune-python-cache: true
 
       - name: Run the repo lint checks
-        run: python scripts/check
+        run: python scripts/check --full
