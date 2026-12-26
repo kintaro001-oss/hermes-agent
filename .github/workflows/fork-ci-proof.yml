@@ -100,7 +100,20 @@ jobs:
         # The pm + hermes_cli packages are ~21k tests. Upstream splits the whole
         # suite across six 16-vCPU slices with --slice; a GitHub-hosted 4-vCPU
         # runner cannot finish them in one job, so shard them the same way.
+        #
+        # Upstream's own lane env (tests.yml): 24 workers and a 600s per-file
+        # timeout on a 16-vCPU runner. This runner is 4-vCPU, so 4 workers, but
+        # keep upstream's 600s file timeout: the 300s default SIGKILLs a file
+        # that merely ran under load.
         run: bash scripts/run_tests.sh tests/pm/ tests/hermes_cli/ --slice ${{ matrix.slice }}/6
+        env:
+          HERMES_TEST_WORKERS: 4
+          HERMES_TEST_FILE_TIMEOUT: 600
+          HERMES_TEST_FORKSERVER: "1"
+          HERMES_TEST_POOLED: "1"
+          OPENROUTER_API_KEY: ""
+          OPENAI_API_KEY: ""
+          NOUS_API_KEY: ""
 
   lint:
     name: Lint (diff against upstream main)
