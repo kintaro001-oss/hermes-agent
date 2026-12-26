@@ -1,5 +1,20 @@
 name: Fork CI proof (GitHub-hosted)
 
+# The fork has no Blacksmith runners, so every upstream CI workflow queues forever on
+# the fork. This is ONE GitHub-hosted lane that reproduces the parts of upstream CI
+# that judge the stderr fix, using upstream's own commands and upstream's own
+# diff-relative semantics:
+#
+#   * the canonical test runner on the affected test file AND the whole
+#     tui_gateway test package;
+#   * upstream's static-guard lane, ruff lane, code-health ratchet and ty
+#     new-error gate, all judged against the same base upstream judges them
+#     against (the merge-base with upstream main), not the whole tree.
+#
+# The base is computed from upstream main, so the judged diff is exactly the
+# upstream PR #176107 diff plus this workflow file. The upstream PR head
+# (b1f1b6e59c4334cf12b1fb57cada9d42f1deea5a) is not modified by this workflow.
+
 on:
   pull_request:
     paths:
@@ -10,11 +25,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fork-ci-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: https://github.com/NousResearch/hermes-agent.git
+
 jobs:
   python-tests:
     name: Python tests (affected area)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -36,15 +58,18 @@ jobs:
       - name: Run the affected test file with the canonical runner
         run: bash scripts/run_tests.sh tests/tui_gateway/test_stderr_peer_gone.py
 
+      - name: Run the whole tui_gateway test package with the canonical runner
+        run: bash scripts/run_tests.sh tests/tui_gateway/
+
   lint:
-    name: Lint (affected area)
+    name: Lint (diff against upstream main)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          # scripts/check needs a merge-base with the base branch to judge the diff.
+          # scripts/check and the ty diff gate need history to find a merge-base.
           fetch-depth: 0
 
       - name: Install ripgrep
@@ -61,5 +86,49 @@ jobs:
           test-environment: 'true'
           prune-python-cache: true
 
-      - name: Run the repo lint checks
-        run: python scripts/check --full
+      - name: Resolve the base revision upstream judges against
+        id: base
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_REPO"
+          git fetch --no-tags upstream main
+          BASE_SHA="$(git merge-base upstream/main HEAD)"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "base sha: $BASE_SHA"
+
+      - name: Install the pinned ruff and ty
+        id: tools
+        uses: ./.github/actions/retry
+        with:
+          command: python -m scripts.ci.python_packages "$(python -m scripts.code_health --print-pins)" "$(python scripts/ci/lint_baseline.py ty-pin)"
+
+      - name: Run the static guards against the diff
+        run: >-
+          just check --changed --base "${{ steps.base.outputs.sha }}"
+          --only footguns,detached-spawns,install-root,backend-imports,config-writers,config-readers,dotenv-readers,profile-create-entry,tool-discovery,packaged-imports,os-marker-fakes,desktop-design-tokens,shims
+
+      - name: Run ruff against the diff
+        run: just check --only ruff --changed --base "${{ steps.base.outputs.sha }}"
+
+      - name: Ratchet code health against the base
+        run: just check --only health --base "${{ steps.base.outputs.sha }}"
+
+      - name: Run the ruff + ty diff gate
+        env:
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          R="$RUNNER_TEMP/lint-reports"
+          set +e
+          python scripts/ci/lint_baseline.py diff \
+            --base-sha "${{ steps.base.outputs.sha }}" \
+            --base-ref "${{ steps.base.outputs.sha }}" \
+            --head-ref "$HEAD_REF" \
+            --baseline-dir "$RUNNER_TEMP/lint-baseline" \
+            --out-dir "$R" \
+            --ty-gate
+          rc=$?
+          set -e
+          if [ -f "$R/summary.md" ]; then
+            cat "$R/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
