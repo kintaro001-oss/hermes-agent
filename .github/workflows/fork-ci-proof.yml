@@ -20,6 +20,7 @@ on:
     paths:
       - 'tests/home_io_guard.py'
       - 'tests/hermes_cli/test_real_home_tripwire.py'
+      - 'tests/hermes_cli/test_windows_package_update_gateways.py'
       - 'pm/**'
       - '.github/workflows/fork-ci-proof.yml'
   workflow_dispatch:
@@ -59,7 +60,7 @@ jobs:
           prune-python-cache: true
 
       - name: Run the affected test files with the canonical runner
-        run: bash scripts/run_tests.sh tests/hermes_cli/test_real_home_tripwire.py tests/pm/test_leases_outside_generations.py tests/pm/test_runtime.py tests/pm/test_startup_activation.py
+        run: bash scripts/run_tests.sh tests/hermes_cli/test_real_home_tripwire.py tests/hermes_cli/test_windows_package_update_gateways.py tests/pm/test_leases_outside_generations.py tests/pm/test_runtime.py tests/pm/test_startup_activation.py
 
   package-tests:
     name: Python tests (pm + hermes_cli, slice ${{ matrix.slice }}/6)
